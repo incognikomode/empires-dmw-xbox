@@ -1,0 +1,154 @@
+diff --git a/a/xboxrecomp/src/kernel/recomp_cxx.c b/b/xboxrecomp/src/kernel/recomp_cxx.c
+index a4de5ae..478f859 100644
+--- a/a/xboxrecomp/src/kernel/recomp_cxx.c
++++ b/b/xboxrecomp/src/kernel/recomp_cxx.c
+@@ -59,13 +59,13 @@ void recomp_cxx_report_throw(uint32_t object_va, uint32_t throwinfo_va);
+ #define CT_IS_SIMPLE_TYPE 0x01u
+ #define CT_HAS_VIRTUAL_BASE 0x04u
+ 
+-static RECOMP_TLS recomp_cxx_frame *t_top;
++static __declspec(thread) recomp_cxx_frame *t_top;
+ 
+ /* Exceptions whose catch block is running, innermost last: what a rethrow
+  * rethrows. sp is the dispatch's native frame, to drop entries a landing
+  * abandons. */
+-static RECOMP_TLS struct inflight { uint32_t obj, ti; uintptr_t sp; } t_exc[8];
+-static RECOMP_TLS int t_nexc;
++static __declspec(thread) struct inflight { uint32_t obj, ti; uintptr_t sp; } t_exc[8];
++static __declspec(thread) int t_nexc;
+ 
+ /* Guest VA 0 is host address g_xbox_mem_offset: 0 on Windows, where guest
+  * memory sits at its own addresses, so this is not a null test. */
+diff --git a/a/xboxrecomp/src/kernel/xbox_memory_layout.h b/b/xboxrecomp/src/kernel/xbox_memory_layout.h
+index 35185e9..1a37ab8 100644
+--- a/a/xboxrecomp/src/kernel/xbox_memory_layout.h
++++ b/b/xboxrecomp/src/kernel/xbox_memory_layout.h
+@@ -449,7 +449,9 @@ void xbox_NameCurrentThread(const wchar_t *name);
+ 
+ /* Thread-local storage class for the recompiled register set. Must match
+  * templates/runtime/recomp_types.h -- a mismatch is a link-time surprise. */
+-#if defined(_MSC_VER)
++#if defined(RECOMP_TLS)
++   /* given on the command line */
++#elif defined(_MSC_VER)
+ #  define RECOMP_TLS __declspec(thread)
+ #elif defined(__GNUC__) || defined(__clang__)
+ #  define RECOMP_TLS __thread
+diff --git a/a/xboxrecomp/templates/runtime/recomp_types.h b/b/xboxrecomp/templates/runtime/recomp_types.h
+index 87ad656..bc56bb4 100644
+--- a/a/xboxrecomp/templates/runtime/recomp_types.h
++++ b/b/xboxrecomp/templates/runtime/recomp_types.h
+@@ -171,7 +171,9 @@ extern uint32_t g_xbox_code_hi;
+  *
+  * On hardware each thread has its own register set, so model it that way.
+  * Thread-local costs an indirection per access; a deadlock costs the title. */
+-#if defined(_MSC_VER)
++#if defined(RECOMP_TLS)
++   /* given on the command line: only one game thread runs at a time, no per-thread storage needed */
++#elif defined(_MSC_VER)
+ #  define RECOMP_TLS __declspec(thread)
+ #elif defined(__GNUC__) || defined(__clang__)
+ #  define RECOMP_TLS __thread
+@@ -1077,7 +1079,7 @@ extern volatile uint64_t g_icall_guard_misses;
+     /* Skip garbage VAs outside code section + kernel thunk range */ \
+     if (!RECOMP_ICALL_IS_CODE(_va)) { \
+         recomp_icall_not_code_log(_va, g_esp + 4); \
+-        g_esp += 4; eax = 0; break; \
++        g_esp += 4; g_eax = 0; break; \
+     } \
+     recomp_func_t _fn = recomp_lookup_manual(_va); \
+     if (!_fn) _fn = recomp_lookup(_va); \
+@@ -1086,7 +1088,7 @@ extern volatile uint64_t g_icall_guard_misses;
+                RECOMP_ABI_CALL(_va, _fn); } \
+     else { RECOMP_ICALL_OBSERVE(_va, RECOMP_ICALL_SEEN_UNRESOLVED); \
+            g_icall_saved_esp = g_esp; g_icall_dispatch_form = 1; \
+-           recomp_icall_fail_log(_va); g_esp += 4; eax = 0; } \
++           recomp_icall_fail_log(_va); g_esp += 4; g_eax = 0; } \
+ } while(0)
+ 
+ /**
+@@ -1160,7 +1162,7 @@ extern volatile uint64_t g_icall_guard_misses;
+     g_icall_count++; \
+     if (!RECOMP_ICALL_IS_CODE(_va)) { \
+         recomp_icall_not_code_log(_va, (saved_esp)); \
+-        g_esp = (saved_esp); eax = 0; break; \
++        g_esp = (saved_esp); g_eax = 0; break; \
+     } \
+     recomp_func_t _fn = recomp_lookup_manual(_va); \
+     if (!_fn) _fn = recomp_lookup(_va); \
+@@ -1169,7 +1171,7 @@ extern volatile uint64_t g_icall_guard_misses;
+                RECOMP_ABI_CALL(_va, _fn); } \
+     else { RECOMP_ICALL_OBSERVE(_va, RECOMP_ICALL_SEEN_UNRESOLVED); \
+            g_icall_saved_esp = g_esp; g_icall_dispatch_form = 1; \
+-           recomp_icall_fail_log(_va); g_esp = (saved_esp); eax = 0; } \
++           recomp_icall_fail_log(_va); g_esp = (saved_esp); g_eax = 0; } \
+ } while(0)
+ 
+ /**
+@@ -1192,7 +1194,7 @@ extern volatile uint64_t g_icall_guard_misses;
+     g_icall_count++; \
+     if (!RECOMP_ICALL_IS_CODE(_va)) { \
+         recomp_icall_not_code_log(_va, g_esp + 4); \
+-        g_esp += 4; eax = 0; break; \
++        g_esp += 4; g_eax = 0; break; \
+     } \
+     recomp_func_t _fn = recomp_lookup_manual(_va); \
+     if (!_fn) _fn = recomp_lookup(_va); \
+@@ -1201,7 +1203,7 @@ extern volatile uint64_t g_icall_guard_misses;
+                RECOMP_ABI_CALL(_va, _fn); } \
+     else { RECOMP_ICALL_OBSERVE(_va, RECOMP_ICALL_SEEN_UNRESOLVED); \
+            g_icall_saved_esp = g_esp; g_icall_dispatch_form = 1; \
+-           recomp_icall_fail_log(_va); g_esp += 4; eax = 0; } \
++           recomp_icall_fail_log(_va); g_esp += 4; g_eax = 0; } \
+ } while(0)
+ 
+ /**
+@@ -1222,7 +1224,7 @@ extern volatile uint64_t g_icall_guard_misses;
+     g_icall_count++; \
+     if (!RECOMP_ICALL_IS_CODE(_va)) { \
+         recomp_icall_not_code_log(_va, (saved_esp)); \
+-        g_esp = (saved_esp); eax = 0; break; \
++        g_esp = (saved_esp); g_eax = 0; break; \
+     } \
+     RECOMP_ICALL_OBSERVE_SITE((site), _va); \
+     recomp_func_t _fn = recomp_lookup_manual(_va); \
+@@ -1232,7 +1234,7 @@ extern volatile uint64_t g_icall_guard_misses;
+                RECOMP_ABI_CALL(_va, _fn); } \
+     else { RECOMP_ICALL_OBSERVE(_va, RECOMP_ICALL_SEEN_UNRESOLVED); \
+            g_icall_saved_esp = g_esp; g_icall_dispatch_form = 1; \
+-           recomp_icall_fail_log(_va); g_esp = (saved_esp); eax = 0; } \
++           recomp_icall_fail_log(_va); g_esp = (saved_esp); g_eax = 0; } \
+ } while(0)
+ 
+ /* RECOMP_ICALL_SAFE_AT_CC - RECOMP_ICALL_SAFE_AT for a call the caller
+@@ -1245,7 +1247,7 @@ extern volatile uint64_t g_icall_guard_misses;
+     g_icall_count++; \
+     if (!RECOMP_ICALL_IS_CODE(_va)) { \
+         recomp_icall_not_code_log(_va, g_esp + 4); \
+-        g_esp += 4; eax = 0; break; \
++        g_esp += 4; g_eax = 0; break; \
+     } \
+     RECOMP_ICALL_OBSERVE_SITE((site), _va); \
+     recomp_func_t _fn = recomp_lookup_manual(_va); \
+@@ -1255,7 +1257,7 @@ extern volatile uint64_t g_icall_guard_misses;
+                RECOMP_ABI_CALL(_va, _fn); } \
+     else { RECOMP_ICALL_OBSERVE(_va, RECOMP_ICALL_SEEN_UNRESOLVED); \
+            g_icall_saved_esp = g_esp; g_icall_dispatch_form = 1; \
+-           recomp_icall_fail_log(_va); g_esp += 4; eax = 0; } \
++           recomp_icall_fail_log(_va); g_esp += 4; g_eax = 0; } \
+ } while(0)
+ 
+ /**
+diff --git a/a/xboxrecomp/tools/recomp/lifter.py b/b/xboxrecomp/tools/recomp/lifter.py
+index a6afcd0..30307dc 100644
+--- a/a/xboxrecomp/tools/recomp/lifter.py
++++ b/b/xboxrecomp/tools/recomp/lifter.py
+@@ -4412,6 +4412,8 @@ class Lifter:
+                 def compare_read(op):
+                     if m.endswith("sd") and _is_xmm(op):
+                         return f"{op.reg}.d[0]"
++                    if m.endswith("sd"):   # 8 bytes, although the operand is shown as xmmword
++                        return _sse_read(op).replace("MEMF(", "MEMD(", 1)
+                     return _sse_read(op)
+                 return [f"_fca = {compare_read(ops[0])}; _fcb = {compare_read(ops[1])};"
+                         f" /* {m} */"]
